@@ -1,0 +1,319 @@
+import pandas as pd
+import numpy as np
+import re
+import nltk
+from nltk.corpus import stopwords
+from nltk.stem import PorterStemmer
+from nltk.tokenize import word_tokenize
+from sklearn.feature_extraction.text import TfidfVectorizer, CountVectorizer
+from sklearn.model_selection import train_test_split, cross_val_score, GridSearchCV
+from sklearn.linear_model import LogisticRegression
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.svm import SVC
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+import matplotlib.pyplot as plt
+import seaborn as sns
+from wordcloud import WordCloud
+import warnings
+warnings.filterwarnings('ignore')
+
+# Download required NLTK data
+nltk.download('punkt')
+nltk.download('stopwords')
+nltk.download('wordnet')
+
+class FakeNewsDetector:
+    def __init__(self):
+        self.vectorizer = None
+        self.model = None
+        self.ps = PorterStemmer()
+        self.stop_words = set(stopwords.words('english'))
+        
+    def load_and_prepare_data(self):
+        """
+        Create sample dataset for demonstration.
+        In practice, you would load from CSV files.
+        """
+        # Sample data - replace this with your actual dataset
+        # Real news samples
+        real_news = [
+            "Scientists have discovered a new species of deep-sea fish in the Pacific Ocean",
+            "The government announced new economic policies to boost employment",
+            "International space station completes 25 years of continuous human presence",
+            "New study shows benefits of regular exercise on mental health",
+            "Global leaders meet to discuss climate change initiatives",
+            "Breakthrough in renewable energy technology promises cheaper solar power",
+            "Medical researchers develop new treatment for rare disease",
+            "Education department launches digital learning platform for students",
+            "Local community raises funds for new public library",
+            "Economic indicators show steady growth in manufacturing sector"
+        ]
+        
+        # Fake news samples
+        fake_news = [
+            "Aliens have been spotted landing in downtown New York City",
+            "Secret government experiment creates zombie outbreak in secret lab",
+            "Celebrity reveals they are actually an immortal being from ancient times",
+            "New miracle drug can cure all cancers overnight without side effects",
+            "Scientists discover that eating chocolate makes you lose weight instantly",
+            "Government secretly implanting tracking chips in COVID vaccines",
+            "Famous landmark actually built by ancient aliens thousands of years ago",
+            "Drinking bleach cures coronavirus according to secret medical report",
+            "Celebrity death hoax spreads rapidly on social media platforms",
+            "Secret society controls world events from hidden headquarters"
+        ]
+        
+        # Create DataFrame
+        data = {
+            'text': real_news + fake_news,
+            'label': [1] * len(real_news) + [0] * len(fake_news)  # 1=Real, 0=Fake
+        }
+        
+        return pd.DataFrame(data)
+    
+    def preprocess_text(self, text):
+        """
+        Clean and preprocess text data
+        """
+        # Convert to lowercase
+        text = text.lower()
+        
+        # Remove special characters and digits
+        text = re.sub(r'[^a-zA-Z\s]', '', text)
+        
+        # Tokenize
+        tokens = word_tokenize(text)
+        
+        # Remove stopwords and apply stemming
+        processed_tokens = [
+            self.ps.stem(token) for token in tokens 
+            if token not in self.stop_words and len(token) > 2
+        ]
+        
+        return ' '.join(processed_tokens)
+    
+    def extract_features(self, texts, method='tfidf', max_features=5000):
+        """
+        Extract features from text using different vectorization methods
+        """
+        if method == 'tfidf':
+            self.vectorizer = TfidfVectorizer(
+                max_features=max_features,
+                ngram_range=(1, 2),  # Use unigrams and bigrams
+                stop_words='english'
+            )
+        elif method == 'count':
+            self.vectorizer = CountVectorizer(
+                max_features=max_features,
+                ngram_range=(1, 2),
+                stop_words='english'
+            )
+        
+        features = self.vectorizer.fit_transform(texts)
+        return features
+    
+    def train_models(self, X_train, y_train):
+        """
+        Train multiple classifiers and select the best one
+        """
+        models = {
+            'Logistic Regression': LogisticRegression(random_state=42, max_iter=1000),
+            'Naive Bayes': MultinomialNB(),
+            'Random Forest': RandomForestClassifier(random_state=42, n_estimators=100),
+            'SVM': SVC(random_state=42, probability=True)
+        }
+        
+        best_score = 0
+        best_model = None
+        best_model_name = ""
+        
+        print("Training multiple classifiers...")
+        for name, model in models.items():
+            # Cross-validation
+            cv_scores = cross_val_score(model, X_train, y_train, cv=5, scoring='accuracy')
+            mean_score = cv_scores.mean()
+            
+            print(f"{name}: {mean_score:.4f} (+/- {cv_scores.std() * 2:.4f})")
+            
+            if mean_score > best_score:
+                best_score = mean_score
+                best_model = model
+                best_model_name = name
+        
+        # Train the best model on full training data
+        best_model.fit(X_train, y_train)
+        self.model = best_model
+        
+        print(f"\nBest model: {best_model_name} with CV accuracy: {best_score:.4f}")
+        return best_model_name
+    
+    def evaluate_model(self, X_test, y_test):
+        """
+        Evaluate the trained model on test data
+        """
+        if self.model is None:
+            raise ValueError("Model not trained yet!")
+        
+        y_pred = self.model.predict(X_test)
+        y_pred_proba = self.model.predict_proba(X_test)
+        
+        # Calculate metrics
+        accuracy = accuracy_score(y_test, y_pred)
+        
+        print(f"\n{'='*50}")
+        print("MODEL EVALUATION RESULTS")
+        print(f"{'='*50}")
+        print(f"Accuracy: {accuracy:.4f}")
+        print("\nClassification Report:")
+        print(classification_report(y_test, y_pred, target_names=['Fake', 'Real']))
+        
+        # Confusion Matrix
+        cm = confusion_matrix(y_test, y_pred)
+        self.plot_confusion_matrix(cm)
+        
+        return accuracy, y_pred, y_pred_proba
+    
+    def plot_confusion_matrix(self, cm):
+        """
+        Plot confusion matrix
+        """
+        plt.figure(figsize=(8, 6))
+        sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', 
+                    xticklabels=['Fake', 'Real'], 
+                    yticklabels=['Fake', 'Real'])
+        plt.title('Confusion Matrix')
+        plt.ylabel('Actual Label')
+        plt.xlabel('Predicted Label')
+        plt.show()
+    
+    def plot_wordcloud(self, texts, title):
+        """
+        Generate word cloud for visualization
+        """
+        wordcloud = WordCloud(
+            width=800, 
+            height=400, 
+            background_color='white',
+            max_words=100
+        ).generate(' '.join(texts))
+        
+        plt.figure(figsize=(10, 5))
+        plt.imshow(wordcloud, interpolation='bilinear')
+        plt.title(title)
+        plt.axis('off')
+        plt.show()
+    
+    def predict_news(self, news_text):
+        """
+        Predict whether a single news article is real or fake
+        """
+        if self.model is None or self.vectorizer is None:
+            raise ValueError("Model not trained yet!")
+        
+        # Preprocess the text
+        processed_text = self.preprocess_text(news_text)
+        
+        # Transform using the fitted vectorizer
+        features = self.vectorizer.transform([processed_text])
+        
+        # Make prediction
+        prediction = self.model.predict(features)[0]
+        probability = self.model.predict_proba(features)[0]
+        
+        result = "REAL" if prediction == 1 else "FAKE"
+        confidence = probability[1] if prediction == 1 else probability[0]
+        
+        print(f"\nPrediction: {result}")
+        print(f"Confidence: {confidence:.4f}")
+        
+        return prediction, confidence
+
+def main():
+    """
+    Main function to run the fake news detection pipeline
+    """
+    # Initialize detector
+    detector = FakeNewsDetector()
+    
+    # Load data
+    print("Loading and preparing data...")
+    df = detector.load_and_prepare_data()
+    
+    # Display dataset info
+    print(f"\nDataset Info:")
+    print(f"Total samples: {len(df)}")
+    print(f"Real news: {sum(df['label'] == 1)}")
+    print(f"Fake news: {sum(df['label'] == 0)}")
+    
+    # Visualize word clouds
+    real_texts = df[df['label'] == 1]['text']
+    fake_texts = df[df['label'] == 0]['text']
+    
+    print("\nGenerating word clouds...")
+    detector.plot_wordcloud(real_texts, "Word Cloud - Real News")
+    detector.plot_wordcloud(fake_texts, "Word Cloud - Fake News")
+    
+    # Preprocess text
+    print("\nPreprocessing text data...")
+    df['processed_text'] = df['text'].apply(detector.preprocess_text)
+    
+    # Extract features
+    print("Extracting features...")
+    X = detector.extract_features(df['processed_text'], method='tfidf', max_features=3000)
+    y = df['label']
+    
+    # Split data
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.3, random_state=42, stratify=y
+    )
+    
+    print(f"\nTraining set: {X_train.shape[0]} samples")
+    print(f"Test set: {X_test.shape[0]} samples")
+    
+    # Train models and select best one
+    best_model_name = detector.train_models(X_train, y_train)
+    
+    # Evaluate model
+    accuracy, y_pred, y_pred_proba = detector.evaluate_model(X_test, y_test)
+    
+    # Test with custom examples
+    print(f"\n{'='*50}")
+    print("TESTING WITH CUSTOM EXAMPLES")
+    print(f"{'='*50}")
+    
+    test_examples = [
+        "Researchers found that regular exercise improves cognitive function in elderly patients",
+        "Government secretly controlling weather patterns with satellite technology",
+        "New educational program shows significant improvement in student test scores",
+        "Alien spacecraft discovered hidden in Antarctica by secret military operation"
+    ]
+    
+    for i, example in enumerate(test_examples, 1):
+        print(f"\nExample {i}:")
+        print(f"Text: {example}")
+        detector.predict_news(example)
+    
+    # Feature importance (for linear models)
+    if hasattr(detector.model, 'coef_'):
+        print(f"\n{'='*50}")
+        print("TOP FEATURES FOR REAL NEWS CLASSIFICATION")
+        print(f"{'='*50}")
+        
+        feature_names = detector.vectorizer.get_feature_names_out()
+        coefficients = detector.model.coef_[0]
+        
+        # Get top 10 features for real news
+        top_real_indices = coefficients.argsort()[-10:][::-1]
+        print("Top features indicating REAL news:")
+        for idx in top_real_indices:
+            print(f"  {feature_names[idx]}: {coefficients[idx]:.4f}")
+        
+        # Get top 10 features for fake news
+        print("\nTop features indicating FAKE news:")
+        top_fake_indices = coefficients.argsort()[:10]
+        for idx in top_fake_indices:
+            print(f"  {feature_names[idx]}: {coefficients[idx]:.4f}")
+
+if __name__ == "__main__":
+    main()
